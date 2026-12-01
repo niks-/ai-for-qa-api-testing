@@ -63,12 +63,30 @@ npx -p newman -p newman-reporter-htmlextra newman run collections/petstore-colle
 
 Інший стенд можна задати без зміни файлу: `--env-var baseUrl=https://<host>/api/v3`.
 
+### GitHub Actions
+
+Workflow **API regression (Newman)** (`.github/workflows/newman.yml`) запускається:
+
+- на `push` у `main`, коли змінюється `collections/**` або сам workflow;
+- вручну: **Actions → API regression (Newman) → Run workflow**.
+
+Що робить:
+
+1. Запускає колекцію на Node 20 з `newman@6`, репортери `cli`, `json` і `htmlextra`.
+2. Завантажує артефакти запуску: `newman-report` (JSON) і `newman-html-report` (HTML).
+3. На `main` окремий job **Publish HTML report to GitHub Pages** публікує HTML-звіт через `actions/deploy-pages` — **навіть коли assertions падають**. Сам job з тестами при цьому лишається червоним.
+
+**Останній звіт:** <https://niks-.github.io/ai-for-qa-api-testing/>
+
+Для публікації в репозиторії має бути ввімкнено **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+
 ## Структура
 
 ```
-collections/   Postman-колекція
-results/       машинні результати запусків (junit, json) — не комітяться
-reports/       HTML-звіти — не комітяться
+.github/workflows/newman.yml   CI: запуск колекції, артефакти, публікація звіту на Pages
+collections/                   Postman-колекція
+results/                       машинні результати запусків (junit, json) — не комітяться
+reports/                       HTML-звіти — не комітяться
 ```
 
 ## Відомі особливості стенда
