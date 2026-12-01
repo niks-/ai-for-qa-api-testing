@@ -30,14 +30,21 @@ jobs:
         with:
           node-version: 20
 
-      - name: Install Newman 6
-        run: npm install --global newman@6
+      - name: Install Newman 6 and htmlextra reporter
+        run: npm install --global newman@6 newman-reporter-htmlextra
 
+      # continue-on-error: звіти завантажуються й публікуються навіть тоді,
+      # коли assertions падають; job стає червоним в останньому кроці.
       - name: Run collection
+        id: newman
+        continue-on-error: true
         run: |
           newman run collections/petstore-collection.json \
-            --reporters cli,json \
-            --reporter-json-export results/newman-report.json
+            --reporters cli,json,htmlextra \
+            --reporter-json-export results/newman-report.json \
+            --reporter-htmlextra-export reports/index.html \
+            --reporter-htmlextra-title "Petstore v3 — API regression" \
+            --reporter-htmlextra-browserTitle "Petstore v3 — API regression"
 
       - name: Upload JSON report
         if: always()
@@ -47,3 +54,46 @@ jobs:
           path: results/newman-report.json
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Upload HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: newman-html-report
+          path: reports/index.html
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload Pages artifact
+        if: always() && github.ref == 'refs/heads/main' && hashFiles('reports/index.html') != ''
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: reports
+
+      - name: Fail job if assertions failed
+        if: steps.newman.outcome == 'failure'
+        run: |
+          echo "::error::Newman reported failures — see the HTML report"
+          exit 1
+
+  deploy-report:
+    name: Publish HTML report to GitHub Pages
+    needs: newman
+    # Публікуємо і тоді, коли тести впали (job newman червоний).
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
