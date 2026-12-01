@@ -231,6 +231,10 @@
               "});",
               "pm.test('Поля справді змінилися відносно створеного запису', () => {",
               "    const created = JSON.parse(pm.collectionVariables.get('createdPet'));",
+              "    // Без цих перевірок тест хибно проходить на відповіді-помилці,",
+              "    // де name і status відсутні (undefined ≠ старе значення).",
+              "    pm.expect(pet.name, 'name у відповіді').to.be.a('string');",
+              "    pm.expect(pet.status, 'status у відповіді').to.be.a('string');",
               "    pm.expect(pet.name).to.not.eql(created.name);",
               "    pm.expect(pet.status).to.not.eql(created.status);",
               "});"
