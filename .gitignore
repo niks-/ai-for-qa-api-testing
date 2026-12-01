@@ -1,0 +1,23 @@
+# Результати і звіти запусків (папки зберігаються через .gitkeep)
+results/*
+!results/.gitkeep
+reports/*
+!reports/.gitkeep
+
+# Node / Newman
+node_modules/
+npm-debug.log*
+
+# Локальні оточення й секрети
+.env
+.env.*
+*.local.json
+*.postman_environment.json
+*.postman_globals.json
+
+# IDE / ОС
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
