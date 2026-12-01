@@ -65,16 +65,51 @@ npx -p newman -p newman-reporter-htmlextra newman run collections/petstore-colle
 
 ### GitHub Actions
 
-Workflow **API regression (Newman)** (`.github/workflows/newman.yml`) запускається:
+Workflow **API regression (Newman)** (`.github/workflows/newman.yml`) має три jobs: `jira-gate` → `newman` → `deploy-report`.
 
-- на `push` у `main`, коли змінюється `collections/**` або сам workflow;
-- вручну: **Actions → API regression (Newman) → Run workflow**.
+| Запуск | Jira gate | Регресія |
+|---|---|---|
+| `push` у `main` (зміни в `collections/**`, `.github/scripts/**` або workflow) | не виконується | завжди |
+| Вручну: **Actions → API regression (Newman) → Run workflow** | не виконується | завжди |
+| Вручну з прапорцем **jira_gate** | виконується | лише якщо gate знайшов тікети |
+| Щопонеділка о **07:00 UTC** (`schedule`) | виконується | лише якщо gate знайшов тікети |
 
-Що робить:
+#### Jira gate
 
-1. Запускає колекцію на Node 20 з `newman@6`, репортери `cli`, `json` і `htmlextra`.
-2. Завантажує артефакти запуску: `newman-report` (JSON) і `newman-html-report` (HTML).
-3. На `main` окремий job **Publish HTML report to GitHub Pages** публікує HTML-звіт через `actions/deploy-pages` — **навіть коли assertions падають**. Сам job з тестами при цьому лишається червоним.
+Скрипт `.github/scripts/jira-gate.sh`:
+
+1. Перевіряє, що задано секрети `JIRA_EMAIL` і `JIRA_API_TOKEN`. Без них **gate падає** (щотижневий запуск червоний), а не пропускає регресію мовчки.
+2. Перевіряє справжній вхід через `GET /rest/api/3/myself`: потрібні HTTP 200, `accountId` і `accountType = atlassian`, а email акаунта має збігатися з `JIRA_EMAIL`. Інакше gate падає з явною помилкою — бо Jira може відповісти анонімно (200 і 0 тікетів), і тоді «тікетів немає» було б неправдою.
+3. Шукає тікети через `POST /rest/api/3/search/jql` за JQL:
+
+   ```
+   project = SCRUM AND labels = "api-testing" AND status = "Ready for QA" ORDER BY key ASC
+   ```
+
+4. Пише в **summary запуску** акаунт, JQL і таблицю знайдених тікетів з посиланнями на Jira.
+5. Є тікети → регресія запускається; немає → регресію пропущено, запуск зелений з поміткою в summary.
+
+Сайт Jira і JQL задані в `env` workflow (`JIRA_BASE_URL`, `JIRA_JQL`).
+
+#### Секрети
+
+У **Settings → Secrets and variables → Actions** мають бути:
+
+- `JIRA_EMAIL` — email Atlassian-акаунта, якому належить токен;
+- `JIRA_API_TOKEN` — API-токен цього акаунта (<https://id.atlassian.com/manage-profile/security/api-tokens>, **Create API token** без scopes).
+
+Задати з терміналу (токен буде запитано інтерактивно й не потрапить в історію команд):
+
+```bash
+gh secret set JIRA_EMAIL --repo niks-/ai-for-qa-api-testing
+gh secret set JIRA_API_TOKEN --repo niks-/ai-for-qa-api-testing
+```
+
+#### Регресія і звіт
+
+1. `newman` запускає колекцію на Node 20 з `newman@6`, репортери `cli`, `json` і `htmlextra`.
+2. Завантажує артефакти: `newman-report` (JSON) і `newman-html-report` (HTML).
+3. На `main` job **Publish HTML report to GitHub Pages** публікує HTML-звіт через `actions/deploy-pages` — **лише якщо Newman справді відпрацював і створив звіт**, але **навіть коли assertions падають**. Сам job з тестами при цьому лишається червоним.
 
 **Останній звіт:** <https://niks-.github.io/ai-for-qa-api-testing/>
 
@@ -83,7 +118,8 @@ Workflow **API regression (Newman)** (`.github/workflows/newman.yml`) запус
 ## Структура
 
 ```
-.github/workflows/newman.yml   CI: запуск колекції, артефакти, публікація звіту на Pages
+.github/workflows/newman.yml   CI: Jira gate, запуск колекції, артефакти, публікація звіту на Pages
+.github/scripts/jira-gate.sh   перевірка входу в Jira і пошук тікетів «Ready for QA»
 collections/                   Postman-колекція
 results/                       машинні результати запусків (junit, json) — не комітяться
 reports/                       HTML-звіти — не комітяться
