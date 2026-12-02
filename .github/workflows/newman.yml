@@ -6,7 +6,16 @@ on:
     paths:
       - "collections/**"
       - ".github/workflows/newman.yml"
+      - ".github/scripts/**"
+  schedule:
+    # Щопонеділка о 07:00 UTC — лише якщо в Jira є тікети, готові до QA (job jira-gate).
+    - cron: "0 7 * * 1"
   workflow_dispatch:
+    inputs:
+      jira_gate:
+        description: "Перевірити Jira перед регресією (як щотижневий запуск)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,11 +24,44 @@ concurrency:
   group: newman-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  JIRA_BASE_URL: https://nsaiqa.atlassian.net
+  JIRA_JQL: 'project = SCRUM AND labels = "api-testing" AND status = "Ready for QA" ORDER BY key ASC'
+
 jobs:
+  # Тільки для щотижневого запуску й ручного запуску з jira_gate=true.
+  # push і звичайний ручний запуск цей job пропускають.
+  jira-gate:
+    name: Jira gate (Ready for QA)
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.jira_gate) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      has_tickets: ${{ steps.gate.outputs.has_tickets }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Check Jira for tickets ready for QA
+        id: gate
+        env:
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+        run: bash .github/scripts/jira-gate.sh
+
   newman:
     name: Petstore v3 — Pet CRUD regression
+    needs: jira-gate
+    # Запуск, якщо gate пропущено (push / звичайний ручний запуск)
+    # або gate успішний і знайшов тікети. Якщо gate впав — регресії немає.
+    if: ${{ !cancelled() && (needs.jira-gate.result == 'skipped' || (needs.jira-gate.result == 'success' && needs.jira-gate.outputs.has_tickets == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      report_ready: ${{ steps.report.outputs.ready }}
 
     steps:
       - name: Checkout
@@ -46,6 +88,19 @@ jobs:
             --reporter-htmlextra-title "Petstore v3 — API regression" \
             --reporter-htmlextra-browserTitle "Petstore v3 — API regression"
 
+      # Звіт вважається готовим лише тоді, коли Newman справді відпрацював
+      # і створив HTML-файл.
+      - name: Check that Newman produced a report
+        id: report
+        if: always()
+        run: |
+          if [[ "${{ steps.newman.outcome }}" != "skipped" && -s reports/index.html ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Newman не створив HTML-звіт — публікації не буде."
+          fi
+
       - name: Upload JSON report
         if: always()
         uses: actions/upload-artifact@v4
@@ -65,7 +120,7 @@ jobs:
           retention-days: 30
 
       - name: Upload Pages artifact
-        if: always() && github.ref == 'refs/heads/main' && hashFiles('reports/index.html') != ''
+        if: ${{ always() && github.ref == 'refs/heads/main' && steps.report.outputs.ready == 'true' }}
         uses: actions/upload-pages-artifact@v3
         with:
           path: reports
@@ -79,8 +134,9 @@ jobs:
   deploy-report:
     name: Publish HTML report to GitHub Pages
     needs: newman
-    # Публікуємо і тоді, коли тести впали (job newman червоний).
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    # Лише коли newman справді відпрацював і створив звіт; падіння assertions
+    # публікації не заважають.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.newman.outputs.report_ready == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
